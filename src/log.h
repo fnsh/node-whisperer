@@ -15,5 +15,6 @@ void log_use_syslog(int use);
 bool log_level_enabled(enum log_level level);
 
 void log_error(const char *fmt, ...);
+void log_warning(const char *fmt, ...);
 void log_info(const char *fmt, ...);
 void log_debug(const char *fmt, ...);
