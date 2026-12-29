@@ -28,6 +28,11 @@ struct clients_netlink_opts {
 	struct batadv_nlquery_opts query_opts;
 };
 
+struct mesh_netlink_opts {
+	uint8_t gw_mode;
+	struct batadv_nlquery_opts query_opts;
+};
+
 static const enum batadv_nl_attrs parse_orig_list_mandatory_batadv_iv[] = {
 	BATADV_ATTR_ORIG_ADDRESS,
 	BATADV_ATTR_NEIGH_ADDRESS,
@@ -197,6 +202,56 @@ static int parse_neigh_list_netlink_cb_batadv_v(struct nl_msg *msg, void *arg) {
 	return NL_OK;
 }
 
+static int parse_mesh_gw_mode_netlink_cb(struct nl_msg *msg, void *arg)
+{
+	struct nlattr *attrs[BATADV_ATTR_MAX+1];
+	struct nlmsghdr *nlh = nlmsg_hdr(msg);
+	struct batadv_nlquery_opts *query_opts = arg;
+	struct genlmsghdr *ghdr;
+	struct mesh_netlink_opts *opts;
+
+	opts = batadv_container_of(query_opts, struct mesh_netlink_opts,
+				   query_opts);
+
+	if (!genlmsg_valid_hdr(nlh, 0))
+		return NL_OK;
+
+	ghdr = nlmsg_data(nlh);
+
+	if (ghdr->cmd != BATADV_CMD_GET_MESH)
+		return NL_OK;
+
+	if (nla_parse(attrs, BATADV_ATTR_MAX, genlmsg_attrdata(ghdr, 0),
+		      genlmsg_len(ghdr), batadv_genl_policy))
+		return NL_OK;
+
+	if (attrs[BATADV_ATTR_GW_MODE])
+		opts->gw_mode = nla_get_u8(attrs[BATADV_ATTR_GW_MODE]);
+
+	return NL_OK;
+}
+
+static int nw_batadv_is_gateway_server(void)
+{
+	struct mesh_netlink_opts opts = {
+		.gw_mode = BATADV_GW_MODE_OFF,
+		.query_opts = {
+			.err = 0,
+		},
+	};
+	int ret;
+
+	ret = batadv_genl_query("bat0", BATADV_CMD_GET_MESH,
+				parse_mesh_gw_mode_netlink_cb, 0,
+				&opts.query_opts);
+	if (ret < 0) {
+		log_error("Failed to query batman-adv gateway mode: %d", ret);
+		return 0;
+	}
+
+	return opts.gw_mode == BATADV_GW_MODE_SERVER;
+}
+
 int nw_get_batadv_neighbor_stats(struct nw_batadv_neighbor_stats *stats) {
 	struct neigh_netlink_opts opts = {
 		.query_opts = {
@@ -236,6 +291,12 @@ int nw_get_batadv_neighbor_stats(struct nw_batadv_neighbor_stats *stats) {
 			log_error("Failed to query batman-adv neighbors: %d", ret);
 			return -1;
 		}
+	}
+
+	/* A gateway server has its uplink outside of batman-adv, e.g. routed */
+	if (!stats->vpn.connected && nw_batadv_is_gateway_server()) {
+		stats->vpn.connected = 1;
+		stats->vpn.tq = 255;
 	}
 
 	return 0;
